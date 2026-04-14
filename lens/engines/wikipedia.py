@@ -49,7 +49,11 @@ class WikipediaEngine:
         self.rate_limiter.wait(self.name)
 
         api_url = f"https://{language}.wikipedia.org/w/api.php"
-        headers = self.privacy.get_headers(self.rate_limiter.get_user_agent())
+        # Wikipedia requires a descriptive User-Agent per their API policy
+        headers = {
+            "User-Agent": "Lens/1.0 (Web Research Engine; https://github.com/Atum246/lens; contact@example.com)",
+            "Accept": "application/json",
+        }
 
         params = {
             "action": "query",
@@ -110,7 +114,10 @@ class WikipediaEngine:
         self.rate_limiter.wait(self.name)
 
         api_url = f"https://{language}.wikipedia.org/w/api.php"
-        headers = self.privacy.get_headers(self.rate_limiter.get_user_agent())
+        headers = {
+            "User-Agent": "Lens/1.0 (Web Research Engine; https://github.com/Atum246/lens; contact@example.com)",
+            "Accept": "application/json",
+        }
 
         params = {
             "action": "query",
@@ -159,7 +166,10 @@ class WikipediaEngine:
         self.rate_limiter.wait(self.name)
 
         api_url = f"https://{language}.wikipedia.org/w/api.php"
-        headers = self.privacy.get_headers(self.rate_limiter.get_user_agent())
+        headers = {
+            "User-Agent": "Lens/1.0 (Web Research Engine; https://github.com/Atum246/lens; contact@example.com)",
+            "Accept": "application/json",
+        }
 
         params = {
             "action": "query",

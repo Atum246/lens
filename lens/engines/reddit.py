@@ -35,7 +35,7 @@ class RedditEngine:
         time_range: str = "all",
     ) -> List[SearchResult]:
         """
-        Search Reddit.
+        Search Reddit — tries JSON API first, falls back to old.reddit.com.
 
         Args:
             query: Search query
@@ -47,10 +47,29 @@ class RedditEngine:
         Returns:
             List of SearchResult objects
         """
+        # Try 1: Reddit JSON API
+        results = self._search_json_api(query, num_results, subreddit, sort, time_range)
+        if results:
+            return results
+
+        # Try 2: old.reddit.com JSON (sometimes more permissive)
+        results = self._search_old_reddit(query, num_results, subreddit, sort, time_range)
+        if results:
+            return results
+
+        return []
+
+    def _search_json_api(
+        self, query: str, num_results: int, subreddit: Optional[str],
+        sort: str, time_range: str
+    ) -> List[SearchResult]:
+        """Search via Reddit JSON API"""
         self.rate_limiter.wait(self.name)
 
-        headers = self.privacy.get_headers(self.rate_limiter.get_user_agent())
-        headers["User-Agent"] = f"Lens/1.0 (Web Research Bot)"
+        headers = {
+            "User-Agent": "Mozilla/5.0 (compatible; Lens/1.0; +https://github.com/Atum246/lens)",
+            "Accept": "application/json",
+        }
 
         if subreddit:
             url = f"{self.BASE_URL}/r/{subreddit}/search.json"
@@ -83,6 +102,54 @@ class RedditEngine:
             self.rate_limiter.report_failure(self.name)
             return []
 
+        return self._parse_reddit_data(data, num_results)
+
+    def _search_old_reddit(
+        self, query: str, num_results: int, subreddit: Optional[str],
+        sort: str, time_range: str
+    ) -> List[SearchResult]:
+        """Search via old.reddit.com JSON — sometimes more permissive"""
+        self.rate_limiter.wait(self.name)
+
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+            "Accept": "application/json",
+        }
+
+        if subreddit:
+            url = f"https://old.reddit.com/r/{subreddit}/search.json"
+        else:
+            url = "https://old.reddit.com/search.json"
+
+        params = {
+            "q": query,
+            "sort": sort,
+            "t": time_range,
+            "limit": str(num_results),
+            "raw_json": 1,
+        }
+
+        if subreddit:
+            params["restrict_sr"] = "on"
+
+        try:
+            response = requests.get(
+                url,
+                params=params,
+                headers=headers,
+                timeout=15,
+            )
+            response.raise_for_status()
+            data = response.json()
+            self.rate_limiter.report_success(self.name)
+        except Exception:
+            self.rate_limiter.report_failure(self.name)
+            return []
+
+        return self._parse_reddit_data(data, num_results)
+
+    def _parse_reddit_data(self, data: dict, num_results: int) -> List[SearchResult]:
+        """Parse Reddit JSON response data into SearchResults"""
         results = []
         children = data.get("data", {}).get("children", [])
 
@@ -120,8 +187,10 @@ class RedditEngine:
         """Get hot posts from a subreddit"""
         self.rate_limiter.wait(self.name)
 
-        headers = self.privacy.get_headers(self.rate_limiter.get_user_agent())
-        headers["User-Agent"] = "Lens/1.0 (Web Research Bot)"
+        headers = {
+            "User-Agent": "Mozilla/5.0 (compatible; Lens/1.0; +https://github.com/Atum246/lens)",
+            "Accept": "application/json",
+        }
 
         try:
             response = requests.get(

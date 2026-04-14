@@ -74,7 +74,94 @@ class DuckDuckGoEngine:
         safesearch: str,
         time_range: Optional[str],
     ) -> List[SearchResult]:
-        """Web search via DuckDuckGo HTML"""
+        """Web search via DuckDuckGo — tries HTML first, falls back to JSON API"""
+        # Try 1: DuckDuckGo Lite (more bot-friendly than full HTML)
+        results = self._search_via_lite(query, num_results, region, safesearch, time_range)
+        if results:
+            return results
+
+        # Try 2: DuckDuckGo HTML (original method)
+        results = self._search_via_html(query, num_results, region, safesearch, time_range)
+        if results:
+            return results
+
+        # Try 3: DuckDuckGo Instant Answer API + related topics
+        return self._search_via_instant(query, num_results)
+
+    def _search_via_lite(
+        self, query: str, num_results: int, region: str, safesearch: str, time_range: Optional[str]
+    ) -> List[SearchResult]:
+        """Search via DuckDuckGo Lite — lighter, less likely to CAPTCHA"""
+        self.rate_limiter.wait(self.name)
+
+        headers = {
+            "User-Agent": self.rate_limiter.get_user_agent(),
+            "Accept": "text/html,application/xhtml+xml",
+            "Accept-Language": "en-US,en;q=0.9",
+        }
+
+        params = {
+            "q": query,
+            "kl": region if region != "wt-wt" else "",
+            "df": time_range or "",
+        }
+
+        safesearch_map = {"on": "1", "moderate": "-1", "off": "-2"}
+        params["kp"] = safesearch_map.get(safesearch, "-1")
+
+        try:
+            response = requests.get(
+                "https://lite.duckduckgo.com/lite/",
+                params=params,
+                headers=headers,
+                timeout=15,
+            )
+
+            if response.status_code == 200 and "result" in response.text.lower():
+                self.rate_limiter.report_success(self.name)
+                return self._parse_lite_results(response.text, num_results)
+
+            self.rate_limiter.report_failure(self.name)
+        except Exception:
+            self.rate_limiter.report_failure(self.name)
+
+        return []
+
+    def _parse_lite_results(self, html: str, max_results: int) -> List[SearchResult]:
+        """Parse DuckDuckGo Lite results"""
+        results = []
+
+        # DDG Lite uses simpler table-based HTML
+        # Find links in result rows
+        rows = re.findall(
+            r'<a[^>]*rel="nofollow"[^>]*href="(.*?)"[^>]*>(.*?)</a>',
+            html, re.DOTALL,
+        )
+
+        for i, (raw_url, raw_title) in enumerate(rows[:max_results]):
+            title = re.sub(r'<[^>]+>', '', raw_title).strip()
+            actual_url = self._extract_actual_url(raw_url)
+
+            if not actual_url or "duckduckgo.com" in actual_url:
+                continue
+            if not title or len(title) < 3:
+                continue
+
+            results.append(SearchResult(
+                title=title,
+                url=actual_url,
+                snippet="",
+                source_engine=self.name,
+                position=len(results) + 1,
+                content_type="web",
+            ))
+
+        return results
+
+    def _search_via_html(
+        self, query: str, num_results: int, region: str, safesearch: str, time_range: Optional[str]
+    ) -> List[SearchResult]:
+        """Search via DuckDuckGo HTML (original method)"""
         self.rate_limiter.wait(self.name)
 
         headers = self.privacy.get_headers(self.rate_limiter.get_user_agent())
@@ -104,6 +191,56 @@ class DuckDuckGoEngine:
 
         results = self._parse_web_results(response.text, num_results)
         return results
+
+    def _search_via_instant(self, query: str, num_results: int) -> List[SearchResult]:
+        """Fallback: DuckDuckGo Instant Answer API"""
+        self.rate_limiter.wait(self.name)
+
+        try:
+            response = requests.get(
+                "https://api.duckduckgo.com/",
+                params={"q": query, "format": "json", "no_html": 1, "skip_disambig": 1},
+                headers={"User-Agent": self.rate_limiter.get_user_agent()},
+                timeout=15,
+            )
+
+            if response.status_code == 200:
+                data = response.json()
+                self.rate_limiter.report_success(self.name)
+
+                results = []
+
+                # Abstract
+                if data.get("AbstractText"):
+                    results.append(SearchResult(
+                        title=data.get("Heading", query),
+                        url=data.get("AbstractURL", ""),
+                        snippet=data.get("AbstractText", "")[:300],
+                        source_engine=self.name,
+                        position=1,
+                        content_type="web",
+                    ))
+
+                # Related topics
+                for i, topic in enumerate(data.get("RelatedTopics", [])[:num_results]):
+                    if isinstance(topic, dict) and topic.get("Text"):
+                        url = topic.get("FirstURL", "")
+                        if url:
+                            results.append(SearchResult(
+                                title=topic.get("Text", "")[:100],
+                                url=url,
+                                snippet=topic.get("Text", "")[:300],
+                                source_engine=self.name,
+                                position=len(results) + 1,
+                                content_type="web",
+                            ))
+
+                return results[:num_results]
+            self.rate_limiter.report_failure(self.name)
+        except Exception:
+            self.rate_limiter.report_failure(self.name)
+
+        return []
 
     def _parse_web_results(self, html: str, max_results: int) -> List[SearchResult]:
         """Parse DuckDuckGo HTML results"""

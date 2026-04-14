@@ -386,52 +386,111 @@ class GitHubEngine:
     def _parse_results(self, html: str, max_results: int, search_type: str) -> List[SearchResult]:
         results = []
 
-        # GitHub repo results
+        # Skip prefixes for non-repo paths
+        skip_prefixes = {
+            'search', 'login', 'signup', 'features', 'pricing', 'explore',
+            'topics', 'collections', 'trending', 'events', 'sponsors',
+            'settings', 'notifications', 'codespaces', 'marketplace',
+            'pulls', 'issues', 'actions', 'projects', 'wiki', 'security',
+            'pulse', 'graphs', 'about', 'customer-stories', 'enterprise',
+            'orgs', 'apps', 'contact', 'education', 'stars',
+        }
+
+        # GitHub repo results — extract from href patterns
         if search_type in ("repositories", "repos"):
-            items = re.findall(
-                r'<a[^>]*href="(/[^"]+)"[^>]*class="[^"]*search-title[^"]*"[^>]*>(.*?)</a>',
-                html, re.DOTALL,
-            )
-            if not items:
-                items = re.findall(
-                    r'<a[^>]*class="[^"]*search-title[^"]*"[^>]*href="(/[^"]+)"[^>]*>(.*?)</a>',
-                    html, re.DOTALL,
-                )
+            # Find all repo-like links: /owner/repo
+            all_links = re.findall(r'href="(/[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+)"', html)
+            seen = set()
+            for path in all_links:
+                if len(results) >= max_results:
+                    break
+                parts = path.strip("/").split("/")
+                if (len(parts) == 2
+                    and parts[0] not in skip_prefixes
+                    and path not in seen
+                    and not path.startswith("/search")):
+                    seen.add(path)
+                    # Try to find the title/description near this link
+                    title_pattern = re.escape(path)
+                    title_match = re.search(
+                        rf'href="{title_pattern}"[^>]*>\s*(.*?)\s*</a>',
+                        html, re.DOTALL,
+                    )
+                    title = re.sub(r'<[^>]+>', '', title_match.group(1)).strip() if title_match else ""
+                    if not title:
+                        title = f"{parts[0]}/{parts[1]}"
 
-            for i, (path, raw_title) in enumerate(items[:max_results]):
-                title = re.sub(r'<[^>]+>', '', raw_title).strip()
-                url = f"https://github.com{path}" if path.startswith("/") else path
-
-                if title and "/" in title:
                     results.append(SearchResult(
                         title=title,
-                        url=url,
-                        snippet=f"GitHub {search_type.rstrip('s')}",
+                        url=f"https://github.com{path}",
+                        snippet=f"GitHub repository by {parts[0]}",
                         source_engine=self.name,
-                        position=i + 1,
+                        position=len(results) + 1,
                         content_type="code",
-                        metadata={"platform": "github", "type": search_type},
+                        metadata={"platform": "github", "type": "repository", "owner": parts[0], "repo": parts[1]},
                     ))
 
-        # Fallback: extract any repo-like links
-        if not results:
-            links = re.findall(r'href="(/[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+)"', html)
+        # Code search results
+        elif search_type == "code":
+            code_links = re.findall(r'href="(/[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+/blob/[^"]+)"', html)
             seen = set()
-            for i, path in enumerate(links):
-                if path not in seen and path.count("/") == 1 and not path.startswith("/search"):
+            for path in code_links:
+                if len(results) >= max_results:
+                    break
+                if path not in seen:
                     seen.add(path)
                     parts = path.strip("/").split("/")
-                    if len(parts) == 2:
-                        results.append(SearchResult(
-                            title=f"{parts[0]}/{parts[1]}",
-                            url=f"https://github.com{path}",
-                            snippet=f"GitHub repository",
-                            source_engine=self.name,
-                            position=len(results) + 1,
-                            content_type="code",
-                        ))
-                        if len(results) >= max_results:
-                            break
+                    file_name = parts[-1] if parts else path
+                    repo = f"{parts[0]}/{parts[1]}" if len(parts) >= 2 else path
+                    results.append(SearchResult(
+                        title=f"{file_name} — {repo}",
+                        url=f"https://github.com{path}",
+                        snippet=f"Code file in {repo}",
+                        source_engine=self.name,
+                        position=len(results) + 1,
+                        content_type="code",
+                    ))
+
+        # Issue search results
+        elif search_type == "issues":
+            issue_links = re.findall(r'href="(/[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+/issues/\d+)"', html)
+            seen = set()
+            for path in issue_links:
+                if len(results) >= max_results:
+                    break
+                if path not in seen:
+                    seen.add(path)
+                    parts = path.strip("/").split("/")
+                    repo = f"{parts[0]}/{parts[1]}" if len(parts) >= 2 else path
+                    results.append(SearchResult(
+                        title=f"Issue #{parts[-1]} — {repo}",
+                        url=f"https://github.com{path}",
+                        snippet=f"GitHub issue in {repo}",
+                        source_engine=self.name,
+                        position=len(results) + 1,
+                        content_type="code",
+                    ))
+
+        # Fallback: any repo-like links
+        if not results:
+            all_links = re.findall(r'href="(/[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+)"', html)
+            seen = set()
+            for path in all_links:
+                if len(results) >= max_results:
+                    break
+                parts = path.strip("/").split("/")
+                if (len(parts) == 2
+                    and parts[0] not in skip_prefixes
+                    and path not in seen):
+                    seen.add(path)
+                    results.append(SearchResult(
+                        title=f"{parts[0]}/{parts[1]}",
+                        url=f"https://github.com{path}",
+                        snippet="GitHub repository",
+                        source_engine=self.name,
+                        position=len(results) + 1,
+                        content_type="code",
+                    ))
 
         return results
 

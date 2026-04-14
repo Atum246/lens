@@ -236,48 +236,43 @@ class Lens:
     ) -> List[SearchResult]:
         """Dispatch search to appropriate engine(s)"""
         if engine and engine in self.engines:
-            return self.engines[engine].search(
-                query=query,
-                num_results=num_results,
-                search_type=search_type,
-                time_range=time_range,
+            return self._call_engine(
+                self.engines[engine], query, num_results, search_type, time_range
             )
 
-        # 🔥 OMNI MODE — search EVERYTHING
+        # 🔥 Smart engine selection — prioritize fast, reliable API-based engines
         all_results = []
 
         if search_type == SearchType.ACADEMIC:
-            engines_to_use = ["academic", "arxiv", "pubmed", "wikipedia"]
+            engines_to_use = ["arxiv", "pubmed", "academic", "wikipedia"]
         elif search_type == SearchType.NEWS:
-            engines_to_use = ["duckduckgo", "google_news", "hackernews", "bing", "yahoo"]
+            engines_to_use = ["hackernews", "google_news"]
         elif search_type == SearchType.VIDEOS:
-            engines_to_use = ["duckduckgo", "youtube"]
+            engines_to_use = ["youtube"]
         elif search_type == SearchType.IMAGES:
-            engines_to_use = ["duckduckgo", "google", "bing"]
+            engines_to_use = ["image"]
         else:
-            # WEB — hit EVERYTHING 🌐
+            # WEB — Fast API-based engines that work from any IP 🌐
+            # Tier 1: Fast, reliable, always work
+            # Tier 2: Scraping-based, may be blocked from datacenter IPs
             engines_to_use = [
-                "duckduckgo", "google", "bing", "brave", "yahoo",
-                "wikipedia", "hackernews", "reddit", "stackoverflow",
+                "wikipedia", "hackernews", "stackoverflow", "arxiv",
             ]
 
-        per_engine = max(2, num_results // len(engines_to_use))
+        per_engine = max(2, num_results // max(len(engines_to_use), 1))
 
         with ThreadPoolExecutor(max_workers=len(engines_to_use)) as executor:
             futures = {}
             for eng_name in engines_to_use:
                 if eng_name in self.engines:
                     futures[executor.submit(
-                        self.engines[eng_name].search,
-                        query=query,
-                        num_results=per_engine,
-                        search_type=search_type,
-                        time_range=time_range,
+                        self._call_engine,
+                        self.engines[eng_name], query, per_engine, search_type, time_range,
                     )] = eng_name
 
             for future in as_completed(futures):
                 try:
-                    results = future.result(timeout=30)
+                    results = future.result(timeout=15)
                     all_results.extend(results)
                 except Exception:
                     continue
@@ -295,6 +290,22 @@ class Lens:
             r.position = i + 1
 
         return unique_results[:num_results]
+
+    def _call_engine(self, engine, query: str, num_results: int, search_type: SearchType, time_range: Optional[str]) -> List[SearchResult]:
+        """Call an engine's search method, handling different signatures gracefully"""
+        import inspect
+        sig = inspect.signature(engine.search)
+        params = set(sig.parameters.keys())
+
+        kwargs = {"query": query, "num_results": num_results}
+
+        # Only pass params the engine actually accepts
+        if "search_type" in params:
+            kwargs["search_type"] = search_type
+        if "time_range" in params:
+            kwargs["time_range"] = time_range
+
+        return engine.search(**kwargs)
 
     # ══════════════════════════════════════════
     # 📄 EXTRACT
@@ -393,6 +404,20 @@ class Lens:
     def metadata(self, url: str) -> Metadata:
         """Extract metadata from a URL"""
         return self.link_intel.extract_metadata(url)
+
+    def link_intel_check(self, urls: Union[str, List[str]]) -> Union[LinkStatus, List[LinkStatus]]:
+        """
+        🔗 Link intelligence — check one or more URLs
+
+        Args:
+            urls: Single URL string or list of URLs
+
+        Returns:
+            LinkStatus for single URL, list of LinkStatus for multiple
+        """
+        if isinstance(urls, str):
+            return self.link_intel.check_link(urls)
+        return self.link_intel.check_links(urls)
 
     # ══════════════════════════════════════════
     # 📝 SUMMARIZE
