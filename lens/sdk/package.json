@@ -1,0 +1,20 @@
+{
+  "name": "lens-sdk",
+  "version": "1.0.0",
+  "description": "🔭 Lens — The Web God for AI Agents. Node.js SDK for the Lens search & research engine.",
+  "main": "lens.js",
+  "scripts": {
+    "test": "echo \"Run `lens serve` first, then: node lens.js\" && exit 0",
+    "example": "node lens.js"
+  },
+  "keywords": ["ai", "agent", "search", "web", "research", "lens", "open-source"],
+  "author": "John & Neo",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/john/lens"
+  },
+  "engines": {
+    "node": ">=14.0.0"
+  }
+}

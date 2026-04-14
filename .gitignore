@@ -1,0 +1,16 @@
+# Lens - AI Agent Web Search & Research Engine
+*.pyc
+__pycache__/
+dist/
+build/
+*.egg-info/
+.eggs/
+.venv/
+venv/
+.env
+lens_cache.db
+*.db
+.pytest_cache/
+.mypy_cache/
+.coverage
+htmlcov/
